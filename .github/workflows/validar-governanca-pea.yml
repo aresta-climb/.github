@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Aresta Climb Contributors
+# SPDX-License-Identifier: MPL-2.0
+
+name: Validar Governança PEA (Reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      isentar_automaticamente:
+        description: "Isenta automaticamente PRs puramente de dados de croquis (ex.: database/ no aresta_db)"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  governanca-pea:
+    name: Verificar Declaração de Governança PEA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Validar Declaração no Corpo do Pull Request
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ISENTAR_AUTO: ${{ inputs.isentar_automaticamente }}
+          GH_TOKEN_PUBLICO: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          autor = os.environ.get("PR_AUTHOR", "")
+          isentar_auto = os.environ.get("ISENTAR_AUTO", "false").lower() == "true"
+          corpo = os.environ.get("PR_BODY") or ""
+          token = os.environ.get("GH_TOKEN_PUBLICO", "")
+
+          if autor.endswith("[bot]") or isentar_auto:
+              print(f"OK: Isenção automática aplicada (autor='{autor}', isentar_auto={isentar_auto}).")
+              sys.exit(0)
+
+          marcou_nova = bool(
+              re.search(r"-\s*\[[xX]\]\s*\*\*Funcionalidade nova", corpo)
+          )
+          marcou_dispensa = bool(
+              re.search(r"-\s*\[[xX]\]\s*\*\*Dispensa PEA\*\*", corpo)
+          )
+
+          if not marcou_nova and not marcou_dispensa:
+              print(
+                  "::error::Declaração de Governança PEA ausente na descrição do Pull Request. "
+                  "Marque '[x]' em 'Funcionalidade nova / mudança de contrato' (informando PEA-NNNN) "
+                  "ou em 'Dispensa PEA'. Veja https://arestaclimb.com/contribuir."
+              )
+              sys.exit(1)
+
+          if marcou_nova and marcou_dispensa:
+              print(
+                  "::error::Marque apenas UMA opção na seção Governança PEA do Pull Request "
+                  "(ou 'Funcionalidade nova' ou 'Dispensa PEA', nunca ambas)."
+              )
+              sys.exit(1)
+
+          if marcou_dispensa:
+              print("OK: Pull Request declarou explicitamente Dispensa de PEA (bugfix, refatoração, performance ou dados).")
+              sys.exit(0)
+
+          codigos = re.findall(r"\bPEA-(\d{4})\b", corpo)
+          codigos_validos = [c for c in codigos if c != "0000"]
+          if not codigos_validos:
+              print(
+                  "::error::Você marcou 'Funcionalidade nova / mudança de contrato', mas não "
+                  "informou um código válido 'PEA-NNNN' (diferente de PEA-0000). "
+                  "Aprove a proposta em https://github.com/aresta-climb/aresta_api/tree/main/peas antes de abrir o PR."
+              )
+              sys.exit(1)
+
+          codigo_pea = f"PEA-{codigos_validos[0]}"
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "aresta-governanca-pea-validator",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req_lista = urllib.request.Request(
+              "https://api.github.com/repos/aresta-climb/aresta_api/contents/peas?ref=main",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req_lista, timeout=15) as resp:
+              itens = json.loads(resp.read().decode("utf-8"))
+
+          arquivo_alvo = next(
+              (item for item in itens if item.get("name", "").startswith(f"{codigo_pea}-")),
+              None,
+          )
+          if arquivo_alvo is None:
+              print(
+                  f"::error::Nenhuma proposta '{codigo_pea}-*.md' foi encontrada na branch main "
+                  "de aresta-climb/aresta_api/peas/. A PEA precisa ser aprovada e integrada antes do código."
+              )
+              sys.exit(1)
+
+          req_conteudo = urllib.request.Request(arquivo_alvo["download_url"], headers={"User-Agent": "aresta-governanca-pea-validator"})
+          with urllib.request.urlopen(req_conteudo, timeout=15) as resp_md:
+              texto_pea = resp_md.read().decode("utf-8")
+
+          if not re.search(r"^-\s+\*\*Status\*\*:\s*Aprovada\s*$", texto_pea, re.MULTILINE):
+              print(
+                  f"::error::O documento '{arquivo_alvo['name']}' foi localizado em aresta_api/peas/, "
+                  "mas não possui '- **Status**: Aprovada'."
+              )
+              sys.exit(1)
+
+          print(f"OK: Governança PEA validada com sucesso ({arquivo_alvo['name']} — Status: Aprovada).")
+          PY
