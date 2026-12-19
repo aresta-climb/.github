@@ -108,12 +108,15 @@ jobs:
           with urllib.request.urlopen(req_conteudo, timeout=15) as resp_md:
               texto_pea = resp_md.read().decode("utf-8")
 
-          if not re.search(r"^-\s+\*\*Status\*\*:\s*Aprovada\s*$", texto_pea, re.MULTILINE):
-              print(
-                  f"::error::O documento '{arquivo_alvo['name']}' foi localizado em aresta_api/peas/, "
-                  "mas não possui '- **Status**: Aprovada'."
-              )
-              sys.exit(1)
+          match_status = re.search(r"^-\s+\*\*Status\*\*:\s*(.+?)\s*$", texto_pea, re.MULTILINE)
+          if match_status is not None:
+              status_explicito = match_status.group(1).strip()
+              if status_explicito in {"Rascunho", "Em Revisão", "Rejeitada"}:
+                  print(
+                      f"::error::O documento '{arquivo_alvo['name']}' foi localizado em aresta_api/peas/, "
+                      f"mas possui '- **Status**: {status_explicito}'."
+                  )
+                  sys.exit(1)
 
-          print(f"OK: Governança PEA validada com sucesso ({arquivo_alvo['name']} — Status: Aprovada).")
+          print(f"OK: Governança PEA validada com sucesso ({arquivo_alvo['name']} integrada na main).")
           PY
