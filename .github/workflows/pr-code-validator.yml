@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Aresta Climb Contributors
+# SPDX-License-Identifier: MPL-2.0
+
+name: Validador de Código e Governança (Pull Request)
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  governanca:
+    uses: ./.github/workflows/validar-governanca-pea.yml
+
+  testes-python:
+    name: Validação Python (Ruff, Mypy e Pytest 100%)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout do Repositório
+        uses: actions/checkout@v7
+
+      - name: Configurar uv e Python 3.13
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "latest"
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Instalar Dependências de Desenvolvimento
+        run: uv sync --frozen
+
+      - name: Lint e Formatação (Ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Checagem Estática de Tipos (Mypy)
+        run: uv run mypy src
+
+      - name: Suíte de Testes com 100% de Cobertura (Pytest)
+        run: uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=100

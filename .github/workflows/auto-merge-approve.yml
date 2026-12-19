@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Aresta Climb Contributors
+# SPDX-License-Identifier: MPL-2.0
+
+name: Auto-Merge por /approve ou /aprovar (Reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      caminhos_bloqueados:
+        description: "Prefixos de caminhos (um por linha) que proíbem /approve ou /aprovar (ex.: peas/)"
+        required: false
+        type: string
+        default: ""
+      metodo_padrao:
+        description: "Método de merge padrão quando não especificado no comando (merge, squash ou rebase)"
+        required: false
+        type: string
+        default: "merge"
+
+concurrency:
+  group: auto-merge-approve-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Aprovar e Ativar Auto-Merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+
+    steps:
+      - name: Gerar Token do GitHub App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
+      - name: Obter Módulo de Automação (aresta-climb/.github)
+        uses: actions/checkout@v7
+        with:
+          repository: aresta-climb/.github
+          ref: main
+          path: .aresta-auto-merge-tooling
+          sparse-checkout: src
+          persist-credentials: false
+
+      - name: Processar Comentário /approve ou /aprovar
+        if: github.event_name == 'issue_comment'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          AUTOR_COMENTARIO: ${{ github.event.comment.user.login }}
+          COMENTARIO_ID: ${{ github.event.comment.id }}
+          COMENTARIO_CORPO: ${{ github.event.comment.body }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          CAMINHOS_BLOQUEADOS: ${{ inputs.caminhos_bloqueados }}
+          METODO_PADRAO: ${{ inputs.metodo_padrao }}
+        run: |
+          PYTHONPATH=.aresta-auto-merge-tooling python3 -m src.auto_merge_pr processar-comentario \
+            --repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --autor "$AUTOR_COMENTARIO" \
+            --comentario-id "$COMENTARIO_ID" \
+            --corpo "$COMENTARIO_CORPO" \
+            --app-slug "$APP_SLUG" \
+            --caminhos-bloqueados "$CAMINHOS_BLOQUEADOS" \
+            --metodo-padrao "$METODO_PADRAO"
+
+      - name: Processar Aprovação Humana em PR do Bot
+        if: github.event_name == 'pull_request_review'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTOR_REVISAO: ${{ github.event.review.user.login }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          CAMINHOS_BLOQUEADOS: ${{ inputs.caminhos_bloqueados }}
+          METODO_PADRAO: ${{ inputs.metodo_padrao }}
+        run: |
+          PYTHONPATH=.aresta-auto-merge-tooling python3 -m src.auto_merge_pr processar-revisao \
+            --repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --autor-revisao "$AUTOR_REVISAO" \
+            --app-slug "$APP_SLUG" \
+            --caminhos-bloqueados "$CAMINHOS_BLOQUEADOS" \
+            --metodo-padrao "$METODO_PADRAO"
