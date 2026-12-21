@@ -36,6 +36,8 @@ _PADRAO_COMANDO_APROVACAO = re.compile(
     re.IGNORECASE,
 )
 
+_ESTADOS_PRONTOS_PARA_MERGE_IMEDIATO = frozenset({"CLEAN", "UNSTABLE", "HAS_HOOKS"})
+
 _QUERY_DETALHES_PR = """
 query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -108,7 +110,7 @@ class ErroClienteGithubAutoMerge(RuntimeError):
 
 
 class ErroPrJaProntoParaMerge(ErroClienteGithubAutoMerge):
-    """Indica que o PR já está em estado `CLEAN` e deve receber merge imediato."""
+    """Indica que o PR já satisfaz todas as regras obrigatórias e exige merge imediato."""
 
 
 @dataclass(frozen=True)
@@ -377,7 +379,8 @@ class ClienteGithubAutoMerge:
         )
         if res.returncode != 0:
             saida_completa = f"{res.stdout}\n{res.stderr}"
-            if "clean status" in saida_completa.lower():
+            saida_minuscula = saida_completa.lower()
+            if "clean status" in saida_minuscula or "unstable status" in saida_minuscula:
                 raise ErroPrJaProntoParaMerge(saida_completa.strip())
             raise ErroClienteGithubAutoMerge(
                 f"Falha ao ativar auto-merge ({node_id_pr}): {saida_completa.strip()}"
@@ -620,7 +623,7 @@ def _integrar_ou_ativar_auto_merge(
         if pr.auto_merge_ativo:
             cliente.desativar_auto_merge(pr.node_id)
 
-        if pr.merge_state_status.upper() == "CLEAN":
+        if pr.merge_state_status.upper() in _ESTADOS_PRONTOS_PARA_MERGE_IMEDIATO:
             cliente.realizar_merge_imediato(pr.numero, pr.head_sha, metodo)
             merge_imediato = True
         else:
