@@ -92,6 +92,17 @@ mutation(
 """
 
 
+_MUTATION_DESATIVAR_AUTO_MERGE = """
+mutation($pullRequestId: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) {
+    pullRequest {
+      number
+    }
+  }
+}
+"""
+
+
 class ErroClienteGithubAutoMerge(RuntimeError):
     """Exceção lançada quando uma operação obrigatória na API do GitHub falha."""
 
@@ -122,6 +133,7 @@ class DetalhesPullRequest:
     merge_state_status: str
     auto_merge_ativo: bool
     revisores_aprovados: tuple[str, ...]
+    auto_merge_metodo: MetodoMerge | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +174,8 @@ class InterfaceClienteGithubAutoMerge(Protocol):
         head_sha: str,
         metodo: MetodoMerge,
     ) -> None: ...
+
+    def desativar_auto_merge(self, node_id_pr: str) -> None: ...
 
     def realizar_merge_imediato(
         self,
@@ -264,6 +278,13 @@ class ClienteGithubAutoMerge:
                 if login:
                     revisores.append(login)
 
+        auto_merge_req = pr.get("autoMergeRequest")
+        auto_merge_metodo: MetodoMerge | None = (
+            cast(MetodoMerge, str(auto_merge_req["mergeMethod"]).lower())
+            if auto_merge_req is not None
+            else None
+        )
+
         return DetalhesPullRequest(
             numero=int(pr["number"]),
             node_id=str(pr["id"]),
@@ -273,8 +294,9 @@ class ClienteGithubAutoMerge:
             head_sha=str(pr["headRefOid"]),
             mergeable=str(pr["mergeable"]),
             merge_state_status=str(pr["mergeStateStatus"]),
-            auto_merge_ativo=pr.get("autoMergeRequest") is not None,
+            auto_merge_ativo=auto_merge_req is not None,
             revisores_aprovados=tuple(revisores),
+            auto_merge_metodo=auto_merge_metodo,
         )
 
     def listar_arquivos_pr(self, numero_pr: int) -> list[ArquivoAlteradoPr]:
@@ -359,6 +381,25 @@ class ClienteGithubAutoMerge:
                 raise ErroPrJaProntoParaMerge(saida_completa.strip())
             raise ErroClienteGithubAutoMerge(
                 f"Falha ao ativar auto-merge ({node_id_pr}): {saida_completa.strip()}"
+            )
+
+    def desativar_auto_merge(self, node_id_pr: str) -> None:
+        """Desabilita o GitHub Auto-Merge nativo via GraphQL antes de trocar o método."""
+        res = self._executor(
+            [
+                "gh",
+                "api",
+                "graphql",
+                "-f",
+                f"query={_MUTATION_DESATIVAR_AUTO_MERGE}",
+                "-f",
+                f"pullRequestId={node_id_pr}",
+            ]
+        )
+        if res.returncode != 0:
+            saida_completa = f"{res.stdout}\n{res.stderr}"
+            raise ErroClienteGithubAutoMerge(
+                f"Falha ao desativar auto-merge ({node_id_pr}): {saida_completa.strip()}"
             )
 
     def realizar_merge_imediato(
@@ -504,6 +545,55 @@ def _reagir_se_possivel(
         cliente.reagir_comentario(id_comentario, reacao)
 
 
+def _resultado_pr_ja_integrado(
+    *,
+    pr_atual: DetalhesPullRequest,
+    head_sha_esperado: str,
+    autor_solicitante: str,
+    cliente: InterfaceClienteGithubAutoMerge,
+    id_comentario: int,
+) -> ResultadoProcessamento:
+    """Finaliza sem erro quando o PR já foi integrado durante o fluxo no mesmo commit."""
+    if pr_atual.head_sha != head_sha_esperado:
+        return ResultadoProcessamento(
+            "ignorado",
+            f"PR #{pr_atual.numero} já foi integrado em outro commit ({pr_atual.head_sha[:7]}).",
+        )
+    sha_curto = head_sha_esperado[:7]
+    _reagir_se_possivel(cliente, id_comentario, "rocket")
+    cliente.comentar_pr(
+        pr_atual.numero,
+        f"Pull Request integrado automaticamente no commit `{sha_curto}` "
+        f"após aprovação a pedido de @{autor_solicitante}.",
+    )
+    return ResultadoProcessamento(
+        "merge_realizado",
+        f"Pull Request integrado automaticamente no commit {sha_curto}.",
+    )
+
+
+def _reconciliar_se_mesclado_ou_relancar(
+    *,
+    numero_pr: int,
+    head_sha_esperado: str,
+    autor_solicitante: str,
+    cliente: InterfaceClienteGithubAutoMerge,
+    id_comentario: int,
+    erro: ErroClienteGithubAutoMerge,
+) -> ResultadoProcessamento:
+    """Confirma sucesso só se a API provar `MERGED`; preserva Fail-Fast para falhas reais."""
+    pr_atual = cliente.obter_detalhes_pr(numero_pr)
+    if pr_atual.estado.upper() == "MERGED":
+        return _resultado_pr_ja_integrado(
+            pr_atual=pr_atual,
+            head_sha_esperado=head_sha_esperado,
+            autor_solicitante=autor_solicitante,
+            cliente=cliente,
+            id_comentario=id_comentario,
+        )
+    raise erro
+
+
 def _integrar_ou_ativar_auto_merge(
     pr: DetalhesPullRequest,
     metodo: MetodoMerge,
@@ -513,29 +603,51 @@ def _integrar_ou_ativar_auto_merge(
 ) -> ResultadoProcessamento:
     """Executa merge imediato quando `CLEAN` ou habilita o Auto-Merge nativo amarrado ao SHA."""
     sha_curto = pr.head_sha[:7]
-    if pr.merge_state_status.upper() == "CLEAN":
-        cliente.realizar_merge_imediato(pr.numero, pr.head_sha, metodo)
+    if pr.auto_merge_ativo and pr.auto_merge_metodo == metodo:
         _reagir_se_possivel(cliente, id_comentario, "rocket")
         cliente.comentar_pr(
             pr.numero,
-            f"Merge realizado imediatamente (`{metodo}`) no commit `{sha_curto}` "
-            f"a pedido de @{autor_solicitante}.",
+            f"Auto-merge nativo já ativo (`{metodo}`) para o commit `{sha_curto}` "
+            f"após solicitação de @{autor_solicitante}.",
         )
-        return ResultadoProcessamento("merge_realizado", f"Merge imediato ({metodo}) concluído.")
+        return ResultadoProcessamento(
+            "auto_merge_ativado",
+            f"Auto-merge ({metodo}) já estava ativo.",
+        )
 
+    merge_imediato = False
     try:
-        cliente.ativar_auto_merge(pr.node_id, pr.head_sha, metodo)
-    except ErroPrJaProntoParaMerge:
-        cliente.realizar_merge_imediato(pr.numero, pr.head_sha, metodo)
-        _reagir_se_possivel(cliente, id_comentario, "rocket")
-        cliente.comentar_pr(
-            pr.numero,
-            f"Merge realizado imediatamente (`{metodo}`) no commit `{sha_curto}` "
-            f"a pedido de @{autor_solicitante}.",
+        if pr.auto_merge_ativo:
+            cliente.desativar_auto_merge(pr.node_id)
+
+        if pr.merge_state_status.upper() == "CLEAN":
+            cliente.realizar_merge_imediato(pr.numero, pr.head_sha, metodo)
+            merge_imediato = True
+        else:
+            try:
+                cliente.ativar_auto_merge(pr.node_id, pr.head_sha, metodo)
+            except ErroPrJaProntoParaMerge:
+                cliente.realizar_merge_imediato(pr.numero, pr.head_sha, metodo)
+                merge_imediato = True
+    except ErroClienteGithubAutoMerge as erro:
+        return _reconciliar_se_mesclado_ou_relancar(
+            numero_pr=pr.numero,
+            head_sha_esperado=pr.head_sha,
+            autor_solicitante=autor_solicitante,
+            cliente=cliente,
+            id_comentario=id_comentario,
+            erro=erro,
         )
-        return ResultadoProcessamento("merge_realizado", f"Merge imediato ({metodo}) concluído.")
 
     _reagir_se_possivel(cliente, id_comentario, "rocket")
+    if merge_imediato:
+        cliente.comentar_pr(
+            pr.numero,
+            f"Merge realizado imediatamente (`{metodo}`) no commit `{sha_curto}` "
+            f"a pedido de @{autor_solicitante}.",
+        )
+        return ResultadoProcessamento("merge_realizado", f"Merge imediato ({metodo}) concluído.")
+
     cliente.comentar_pr(
         pr.numero,
         f"Auto-merge nativo ativado (`{metodo}`) para o commit `{sha_curto}` "
@@ -650,12 +762,50 @@ def processar_comentario_aprovacao(
                 "PR do próprio bot aguarda revisão humana na interface.",
             )
     else:
+        head_sha_aprovado = pr.head_sha
+        if pr.auto_merge_ativo and pr.auto_merge_metodo != comando.metodo:
+            try:
+                cliente.desativar_auto_merge(pr.node_id)
+            except ErroClienteGithubAutoMerge as erro:
+                return _reconciliar_se_mesclado_ou_relancar(
+                    numero_pr=numero_pr,
+                    head_sha_esperado=head_sha_aprovado,
+                    autor_solicitante=autor_comentario,
+                    cliente=cliente,
+                    id_comentario=id_comentario,
+                    erro=erro,
+                )
+
         cliente.submeter_revisao_aprovada(
             numero_pr,
-            pr.head_sha,
+            head_sha_aprovado,
             f"Aprovado via `/{comando.comando}` por @{autor_comentario}.",
         )
         pr = cliente.obter_detalhes_pr(numero_pr)
+        if pr.estado.upper() == "MERGED":
+            return _resultado_pr_ja_integrado(
+                pr_atual=pr,
+                head_sha_esperado=head_sha_aprovado,
+                autor_solicitante=autor_comentario,
+                cliente=cliente,
+                id_comentario=id_comentario,
+            )
+        if pr.estado.upper() != "OPEN":
+            return ResultadoProcessamento(
+                "ignorado", f"PR #{numero_pr} mudou para o estado {pr.estado} após a aprovação."
+            )
+        if pr.head_sha != head_sha_aprovado:
+            _reagir_se_possivel(cliente, id_comentario, "confused")
+            cliente.comentar_pr(
+                numero_pr,
+                f"Um novo commit (`{pr.head_sha[:7]}`) foi enviado durante a aprovação de "
+                f"`{head_sha_aprovado[:7]}`. Revise o novo commit e envie `/approve` ou `/aprovar` "
+                "novamente.",
+            )
+            return ResultadoProcessamento(
+                "recusado_head_alterado",
+                f"HEAD alterado de {head_sha_aprovado[:7]} para {pr.head_sha[:7]} após aprovação.",
+            )
 
     return _integrar_ou_ativar_auto_merge(
         pr=pr,

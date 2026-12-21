@@ -50,12 +50,14 @@ def test_fake_registra_e_retorna_estado_em_memoria() -> None:
 
     fake.submeter_revisao_aprovada(10, "abc1234567890", "ok")
     fake.ativar_auto_merge("PR_node_10", "abc1234567890", "merge")
+    fake.desativar_auto_merge("PR_node_10")
     fake.realizar_merge_imediato(10, "abc1234567890", "squash")
     fake.comentar_pr(10, "comentário")
     fake.reagir_comentario(99, "rocket")
 
     assert fake.revisoes_submetidas == [(10, "abc1234567890", "ok")]
     assert fake.auto_merges_ativados == [("PR_node_10", "abc1234567890", "merge")]
+    assert fake.auto_merges_desativados == ["PR_node_10"]
     assert fake.merges_imediatos == [(10, "abc1234567890", "squash")]
     assert fake.comentarios_publicados == [(10, "comentário")]
     assert fake.reacoes_registradas == [(99, "rocket")]
@@ -77,6 +79,14 @@ def test_fake_simula_erros_e_pr_inexistente() -> None:
     with pytest.raises(ErroClienteGithubAutoMerge, match="falha graphql"):
         fake_vazio.ativar_auto_merge("PR_err", "sha", "merge")
 
+    fake_vazio.configurar_erro_desativar_auto_merge("PR_err", "falha desativar")
+    with pytest.raises(ErroClienteGithubAutoMerge, match="falha desativar"):
+        fake_vazio.desativar_auto_merge("PR_err")
+
+    fake_vazio.configurar_erro_merge_imediato(10, "Pull Request is not mergeable")
+    with pytest.raises(ErroClienteGithubAutoMerge, match="not mergeable"):
+        fake_vazio.realizar_merge_imediato(10, "sha", "merge")
+
     fake_erro = ClienteGithubAutoMergeFake(erro_simulado="rede indisponivel")
     with pytest.raises(ErroClienteGithubAutoMerge, match="rede indisponivel"):
         fake_erro.obter_permissao_usuario("alguem")
@@ -88,6 +98,8 @@ def test_fake_simula_erros_e_pr_inexistente() -> None:
         fake_erro.submeter_revisao_aprovada(1, "sha", "ok")
     with pytest.raises(ErroClienteGithubAutoMerge, match="rede indisponivel"):
         fake_erro.ativar_auto_merge("id", "sha", "merge")
+    with pytest.raises(ErroClienteGithubAutoMerge, match="rede indisponivel"):
+        fake_erro.desativar_auto_merge("id")
     with pytest.raises(ErroClienteGithubAutoMerge, match="rede indisponivel"):
         fake_erro.realizar_merge_imediato(1, "sha", "merge")
     with pytest.raises(ErroClienteGithubAutoMerge, match="rede indisponivel"):
