@@ -267,6 +267,29 @@ def test_aprovar_com_pr_ja_clean_executa_merge_imediato_amarrado_ao_sha() -> Non
     assert fake.reacoes_registradas == [(107, "rocket")]
 
 
+def test_aprovar_com_pr_unstable_executa_merge_imediato() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        13,
+        _pr(numero=13, merge_state_status="BLOCKED"),
+        _pr(numero=13, merge_state_status="UNSTABLE"),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=13,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=1070,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "merge_realizado"
+    assert fake.merges_imediatos == [(13, "1111222233334444", "merge")]
+    assert fake.auto_merges_ativados == []
+    assert fake.reacoes_registradas == [(1070, "rocket")]
+
+
 def test_corrida_em_que_pr_fica_clean_durante_enable_auto_merge_faz_merge_imediato() -> None:
     fake = ClienteGithubAutoMergeFake()
     fake.registrar_permissao("RenatoUtsch", "admin")
@@ -892,6 +915,20 @@ def test_cliente_github_real_trata_falhas_http_graphql_e_clean_status() -> None:
     )
     with pytest.raises(ErroPrJaProntoParaMerge):
         cliente_clean.ativar_auto_merge("PR_node_7", "sha", "merge")
+
+    def executor_unstable(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout='{"errors":[{"message":"Pull request Pull request is in unstable status"}]}',
+            stderr="gh: Pull request Pull request is in unstable status",
+        )
+
+    cliente_unstable = ClienteGithubAutoMerge(
+        "aresta-climb/arestaclimb.com", executor_comando=executor_unstable
+    )
+    with pytest.raises(ErroPrJaProntoParaMerge):
+        cliente_unstable.ativar_auto_merge("PR_node_13", "sha", "merge")
 
     def executor_pr_nulo(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(
