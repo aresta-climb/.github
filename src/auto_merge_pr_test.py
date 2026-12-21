@@ -19,6 +19,7 @@ from src.auto_merge_pr import (
     DetalhesPullRequest,
     ErroClienteGithubAutoMerge,
     ErroPrJaProntoParaMerge,
+    MetodoMerge,
     encontrar_arquivos_bloqueados,
     executar_cli,
     extrair_comando_aprovacao,
@@ -39,6 +40,7 @@ def _pr(
     mergeable: str = "MERGEABLE",
     merge_state_status: str = "BLOCKED",
     auto_merge_ativo: bool = False,
+    auto_merge_metodo: MetodoMerge | None = None,
     revisores_aprovados: tuple[str, ...] = (),
 ) -> DetalhesPullRequest:
     return DetalhesPullRequest(
@@ -52,6 +54,7 @@ def _pr(
         merge_state_status=merge_state_status,
         auto_merge_ativo=auto_merge_ativo,
         revisores_aprovados=revisores_aprovados,
+        auto_merge_metodo=auto_merge_metodo,
     )
 
 
@@ -287,6 +290,292 @@ def test_corrida_em_que_pr_fica_clean_durante_enable_auto_merge_faz_merge_imedia
     assert fake.reacoes_registradas == []
 
 
+def test_auto_merge_previo_mesmo_metodo_nao_compete_com_github_apos_aprovacao() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(
+            numero=88,
+            merge_state_status="BLOCKED",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+        _pr(
+            numero=88,
+            merge_state_status="CLEAN",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=201,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "auto_merge_ativado"
+    assert len(fake.revisoes_submetidas) == 1
+    assert fake.auto_merges_desativados == []
+    assert fake.auto_merges_ativados == []
+    assert fake.merges_imediatos == []
+    assert fake.reacoes_registradas == [(201, "rocket")]
+    assert "já ativo" in fake.comentarios_publicados[0][1]
+
+
+def test_pr_ja_integrado_logo_apos_aprovacao_conclui_sem_erro() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(
+            numero=88,
+            merge_state_status="BLOCKED",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+        _pr(
+            numero=88,
+            estado="MERGED",
+            merge_state_status="DIRTY",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=202,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "merge_realizado"
+    assert fake.merges_imediatos == []
+    assert fake.auto_merges_ativados == []
+    assert fake.reacoes_registradas == [(202, "rocket")]
+    assert "integrado automaticamente" in fake.comentarios_publicados[0][1]
+
+
+def test_pr_integrado_em_outro_commit_ou_fechado_apos_aprovacao_e_ignorado() -> None:
+    fake_outro_sha = ClienteGithubAutoMergeFake()
+    fake_outro_sha.registrar_permissao("RenatoUtsch", "admin")
+    fake_outro_sha.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, head_sha="aaaa1111"),
+        _pr(numero=88, estado="MERGED", head_sha="bbbb2222"),
+    )
+    res_outro_sha = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=203,
+        app_slug="aresta-climb-bot",
+        cliente=fake_outro_sha,
+    )
+    assert res_outro_sha.status == "ignorado"
+    assert fake_outro_sha.reacoes_registradas == []
+    assert fake_outro_sha.comentarios_publicados == []
+
+    fake_fechado = ClienteGithubAutoMergeFake()
+    fake_fechado.registrar_permissao("RenatoUtsch", "admin")
+    fake_fechado.registrar_detalhes_pr(
+        88,
+        _pr(numero=88),
+        _pr(numero=88, estado="CLOSED"),
+    )
+    res_fechado = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=204,
+        app_slug="aresta-climb-bot",
+        cliente=fake_fechado,
+    )
+    assert res_fechado.status == "ignorado"
+    assert fake_fechado.merges_imediatos == []
+
+
+def test_push_concorrente_durante_aprovacao_recusa_sem_ativar_auto_merge() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, head_sha="1111aaaa"),
+        _pr(numero=88, head_sha="2222bbbb", merge_state_status="BLOCKED"),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=205,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "recusado_head_alterado"
+    assert fake.auto_merges_ativados == []
+    assert fake.merges_imediatos == []
+    assert fake.reacoes_registradas == [(205, "confused")]
+    assert "2222bbb" in fake.comentarios_publicados[0][1]
+
+
+def test_corrida_merge_imediato_falha_porque_pr_ja_foi_mesclado_reconcilia() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, merge_state_status="BLOCKED"),
+        _pr(numero=88, merge_state_status="CLEAN"),
+        _pr(numero=88, estado="MERGED", merge_state_status="DIRTY"),
+    )
+    fake.configurar_erro_merge_imediato(
+        88,
+        "Falha ao integrar PR #88: GraphQL: Pull Request is not mergeable (mergePullRequest)",
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=206,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "merge_realizado"
+    assert fake.reacoes_registradas == [(206, "rocket")]
+    assert "integrado automaticamente" in fake.comentarios_publicados[0][1]
+
+
+def test_corrida_merge_imediato_falha_real_com_pr_aberto_propaga_erro() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, merge_state_status="BLOCKED"),
+        _pr(numero=88, merge_state_status="CLEAN"),
+        _pr(numero=88, estado="OPEN", mergeable="CONFLICTING", merge_state_status="DIRTY"),
+    )
+    fake.configurar_erro_merge_imediato(
+        88,
+        "Falha ao integrar PR #88: GraphQL: Pull Request is not mergeable (mergePullRequest)",
+    )
+
+    with pytest.raises(ErroClienteGithubAutoMerge, match="not mergeable"):
+        processar_comentario_aprovacao(
+            numero_pr=88,
+            corpo_comentario="/aprovar",
+            autor_comentario="RenatoUtsch",
+            id_comentario=207,
+            app_slug="aresta-climb-bot",
+            cliente=fake,
+        )
+    assert fake.reacoes_registradas == []
+
+
+def test_auto_merge_previo_metodo_diferente_desativa_antes_de_aprovar_e_integra() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        88,
+        _pr(
+            numero=88,
+            merge_state_status="BLOCKED",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+        _pr(
+            numero=88,
+            merge_state_status="CLEAN",
+            auto_merge_ativo=False,
+            auto_merge_metodo=None,
+        ),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar squash",
+        autor_comentario="RenatoUtsch",
+        id_comentario=208,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "merge_realizado"
+    assert fake.auto_merges_desativados == ["PR_kwDO_88"]
+    assert len(fake.revisoes_submetidas) == 1
+    assert fake.merges_imediatos == [(88, "1111222233334444", "squash")]
+
+    # Se desativar_auto_merge falhar porque o PR acabou de ser mesclado, reconcilia
+    fake_merged = ClienteGithubAutoMergeFake()
+    fake_merged.registrar_permissao("RenatoUtsch", "admin")
+    fake_merged.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, auto_merge_ativo=True, auto_merge_metodo="merge"),
+        _pr(numero=88, estado="MERGED"),
+    )
+    fake_merged.configurar_erro_desativar_auto_merge("PR_kwDO_88", "Pull request is closed")
+    res_merged = processar_comentario_aprovacao(
+        numero_pr=88,
+        corpo_comentario="/aprovar squash",
+        autor_comentario="RenatoUtsch",
+        id_comentario=209,
+        app_slug="aresta-climb-bot",
+        cliente=fake_merged,
+    )
+    assert res_merged.status == "merge_realizado"
+    assert fake_merged.revisoes_submetidas == []
+
+    # Se desativar_auto_merge falhar com PR ainda OPEN, propaga erro (Fail-Fast)
+    fake_err = ClienteGithubAutoMergeFake()
+    fake_err.registrar_permissao("RenatoUtsch", "admin")
+    fake_err.registrar_detalhes_pr(
+        88,
+        _pr(numero=88, auto_merge_ativo=True, auto_merge_metodo="merge"),
+        _pr(numero=88, estado="OPEN", auto_merge_ativo=True, auto_merge_metodo="merge"),
+    )
+    fake_err.configurar_erro_desativar_auto_merge("PR_kwDO_88", "HTTP 500")
+    with pytest.raises(ErroClienteGithubAutoMerge, match="HTTP 500"):
+        processar_comentario_aprovacao(
+            numero_pr=88,
+            corpo_comentario="/aprovar squash",
+            autor_comentario="RenatoUtsch",
+            id_comentario=210,
+            app_slug="aresta-climb-bot",
+            cliente=fake_err,
+        )
+
+
+def test_pr_do_bot_com_auto_merge_previo_metodo_diferente_troca_metodo() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(
+        42,
+        _pr(
+            autor="aresta-climb-bot[bot]",
+            revisores_aprovados=("RenatoUtsch",),
+            merge_state_status="BLOCKED",
+            auto_merge_ativo=True,
+            auto_merge_metodo="merge",
+        ),
+    )
+
+    res = processar_comentario_aprovacao(
+        numero_pr=42,
+        corpo_comentario="/aprovar squash",
+        autor_comentario="RenatoUtsch",
+        id_comentario=211,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "auto_merge_ativado"
+    assert fake.auto_merges_desativados == ["PR_kwDO_42"]
+    assert fake.auto_merges_ativados == [("PR_kwDO_42", "1111222233334444", "squash")]
+
+
 def test_pr_aberto_pelo_proprio_bot_sem_aprovacao_humana_solicita_revisao_na_ui() -> None:
     fake = ClienteGithubAutoMergeFake()
     fake.registrar_permissao("RenatoUtsch", "admin")
@@ -472,18 +761,20 @@ def test_cliente_github_real_traduz_respostas_rest_graphql_e_erros() -> None:
                 cmd, 0, stdout=json.dumps({"permission": "admin"}), stderr=""
             )
         if "graphql" in cmd and any("latestReviews" in arg for arg in cmd):
+            numero_req = 8 if "number=8" in cmd else 7
+            auto_merge_payload = None if numero_req == 8 else {"mergeMethod": "MERGE"}
             payload = {
                 "data": {
                     "repository": {
                         "pullRequest": {
-                            "id": "PR_node_7",
-                            "number": 7,
+                            "id": f"PR_node_{numero_req}",
+                            "number": numero_req,
                             "state": "OPEN",
                             "isDraft": False,
                             "headRefOid": "deadbeef1234",
                             "mergeable": "MERGEABLE",
                             "mergeStateStatus": "BLOCKED",
-                            "autoMergeRequest": {"mergeMethod": "MERGE"},
+                            "autoMergeRequest": auto_merge_payload,
                             "author": {"__typename": "Bot", "login": "aresta-climb-triagem"},
                             "latestReviews": {
                                 "nodes": [
@@ -531,7 +822,12 @@ def test_cliente_github_real_traduz_respostas_rest_graphql_e_erros() -> None:
     pr = cliente.obter_detalhes_pr(7)
     assert pr.autor == "aresta-climb-triagem[bot]"
     assert pr.auto_merge_ativo is True
+    assert pr.auto_merge_metodo == "merge"
     assert pr.revisores_aprovados == ("RenatoUtsch", "outro-bot[bot]")
+
+    pr_sem_auto = cliente.obter_detalhes_pr(8)
+    assert pr_sem_auto.auto_merge_ativo is False
+    assert pr_sem_auto.auto_merge_metodo is None
 
     arquivos = cliente.listar_arquivos_pr(7)
     assert arquivos == [
@@ -542,6 +838,7 @@ def test_cliente_github_real_traduz_respostas_rest_graphql_e_erros() -> None:
 
     cliente.submeter_revisao_aprovada(7, "deadbeef1234", "ok")
     cliente.ativar_auto_merge("PR_node_7", "deadbeef1234", "squash")
+    cliente.desativar_auto_merge("PR_node_7")
     cliente.realizar_merge_imediato(7, "deadbeef1234", "merge")
     cliente.comentar_pr(7, "pronto")
     cliente.reagir_comentario(55, "rocket")
@@ -573,6 +870,8 @@ def test_cliente_github_real_trata_falhas_http_graphql_e_clean_status() -> None:
         cliente_err.submeter_revisao_aprovada(1, "sha", "ok")
     with pytest.raises(ErroClienteGithubAutoMerge):
         cliente_err.ativar_auto_merge("id", "sha", "merge")
+    with pytest.raises(ErroClienteGithubAutoMerge):
+        cliente_err.desativar_auto_merge("id")
     with pytest.raises(ErroClienteGithubAutoMerge):
         cliente_err.realizar_merge_imediato(1, "sha", "merge")
     with pytest.raises(ErroClienteGithubAutoMerge):

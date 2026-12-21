@@ -29,8 +29,11 @@ class ClienteGithubAutoMergeFake:
         self._comentarios_pr: dict[int, list[tuple[str, str]]] = {}
         self._erro_auto_merge_clean: set[str] = set()
         self._erro_auto_merge_generico: dict[str, str] = {}
+        self._erro_desativar_auto_merge: dict[str, str] = {}
+        self._erro_merge_imediato: dict[int, str] = {}
         self.revisoes_submetidas: list[tuple[int, str, str]] = []
         self.auto_merges_ativados: list[tuple[str, str, MetodoMerge]] = []
+        self.auto_merges_desativados: list[str] = []
         self.merges_imediatos: list[tuple[int, str, MetodoMerge]] = []
         self.comentarios_publicados: list[tuple[int, str]] = []
         self.reacoes_registradas: list[tuple[int, str]] = []
@@ -70,6 +73,14 @@ class ClienteGithubAutoMergeFake:
     def configurar_erro_auto_merge(self, node_id_pr: str, mensagem: str) -> None:
         """Simula falha determinística ao ativar auto-merge para `node_id_pr`."""
         self._erro_auto_merge_generico[node_id_pr] = mensagem
+
+    def configurar_erro_desativar_auto_merge(self, node_id_pr: str, mensagem: str) -> None:
+        """Simula falha determinística ao desativar auto-merge para `node_id_pr`."""
+        self._erro_desativar_auto_merge[node_id_pr] = mensagem
+
+    def configurar_erro_merge_imediato(self, numero_pr: int, mensagem: str) -> None:
+        """Simula falha determinística ao realizar merge imediato para `numero_pr`."""
+        self._erro_merge_imediato[numero_pr] = mensagem
 
     def obter_permissao_usuario(self, usuario: str) -> str:
         """Retorna a permissão registrada para `usuario` (padrão `none`)."""
@@ -124,6 +135,14 @@ class ClienteGithubAutoMergeFake:
             raise ErroPrJaProntoParaMerge("Pull request is in clean status")
         self.auto_merges_ativados.append((node_id_pr, head_sha, metodo))
 
+    def desativar_auto_merge(self, node_id_pr: str) -> None:
+        """Registra desativação de auto-merge ou lança erro simulado configurado."""
+        if self._erro_simulado:
+            raise ErroClienteGithubAutoMerge(self._erro_simulado)
+        if node_id_pr in self._erro_desativar_auto_merge:
+            raise ErroClienteGithubAutoMerge(self._erro_desativar_auto_merge[node_id_pr])
+        self.auto_merges_desativados.append(node_id_pr)
+
     def realizar_merge_imediato(
         self,
         numero_pr: int,
@@ -133,6 +152,8 @@ class ClienteGithubAutoMergeFake:
         """Registra solicitação de merge imediato amarrado ao `head_sha`."""
         if self._erro_simulado:
             raise ErroClienteGithubAutoMerge(self._erro_simulado)
+        if numero_pr in self._erro_merge_imediato:
+            raise ErroClienteGithubAutoMerge(self._erro_merge_imediato[numero_pr])
         self.merges_imediatos.append((numero_pr, head_sha, metodo))
 
     def comentar_pr(self, numero_pr: int, corpo: str) -> None:
