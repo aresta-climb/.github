@@ -19,19 +19,27 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - name: Validar Declaração no Corpo do Pull Request
+      # Contrato de códigos de saída (PEA-0043):
+      # - 0: Declaração de Governança PEA válida ou PR isenta automaticamente.
+      # - 10: Recusa legítima de validação de PR (aciona apenas o step [VALIDACAO_PR], sem P0).
+      # - Qualquer outro código (ex.: 1 por exceção Python/HTTP/rede): erro interno ([ERRO_INTERNO_CI], aciona P0).
+      - name: Executar Validação de Governança PEA
+        id: validacao_governanca
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           ISENTAR_AUTO: ${{ inputs.isentar_automaticamente }}
           GH_TOKEN_PUBLICO: ${{ github.token }}
         run: |
+          set +e
           python3 - <<'PY'
           import json
           import os
           import re
           import sys
           import urllib.request
+
+          CODIGO_RECUSA_VALIDACAO = 10
 
           autor = os.environ.get("PR_AUTHOR", "")
           isentar_auto = os.environ.get("ISENTAR_AUTO", "false").lower() == "true"
@@ -55,14 +63,14 @@ jobs:
                   "Marque '[x]' em 'Funcionalidade nova / mudança de contrato' (informando PEA-NNNN) "
                   "ou em 'Dispensa PEA'. Veja https://arestaclimb.com/contribuir."
               )
-              sys.exit(1)
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
 
           if marcou_nova and marcou_dispensa:
               print(
                   "::error::Marque apenas UMA opção na seção Governança PEA do Pull Request "
                   "(ou 'Funcionalidade nova' ou 'Dispensa PEA', nunca ambas)."
               )
-              sys.exit(1)
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
 
           if marcou_dispensa:
               print("OK: Pull Request declarou explicitamente Dispensa de PEA (bugfix, refatoração, performance ou dados).")
@@ -76,7 +84,7 @@ jobs:
                   "informou um código válido 'PEA-NNNN' (diferente de PEA-0000). "
                   "Aprove a proposta em https://github.com/aresta-climb/aresta_api/tree/main/peas antes de abrir o PR."
               )
-              sys.exit(1)
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
 
           codigo_pea = f"PEA-{codigos_validos[0]}"
           headers = {
@@ -102,9 +110,12 @@ jobs:
                   f"::error::Nenhuma proposta '{codigo_pea}-*.md' foi encontrada na branch main "
                   "de aresta-climb/aresta_api/peas/. A PEA precisa ser aprovada e integrada antes do código."
               )
-              sys.exit(1)
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
 
-          req_conteudo = urllib.request.Request(arquivo_alvo["download_url"], headers={"User-Agent": "aresta-governanca-pea-validator"})
+          req_conteudo = urllib.request.Request(
+              arquivo_alvo["download_url"],
+              headers={"User-Agent": "aresta-governanca-pea-validator"},
+          )
           with urllib.request.urlopen(req_conteudo, timeout=15) as resp_md:
               texto_pea = resp_md.read().decode("utf-8")
 
@@ -116,7 +127,23 @@ jobs:
                       f"::error::O documento '{arquivo_alvo['name']}' foi localizado em aresta_api/peas/, "
                       f"mas possui '- **Status**: {status_explicito}'."
                   )
-                  sys.exit(1)
+                  sys.exit(CODIGO_RECUSA_VALIDACAO)
 
           print(f"OK: Governança PEA validada com sucesso ({arquivo_alvo['name']} integrada na main).")
           PY
+          CODIGO_SAIDA=$?
+          set -e
+          echo "codigo_saida=$CODIGO_SAIDA" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: "[VALIDACAO_PR] Validar Declaração no Corpo do Pull Request"
+        if: steps.validacao_governanca.outputs.codigo_saida == '10'
+        run: |
+          echo "Recusa legítima de Governança PEA (código 10). Consulte o log da etapa 'Executar Validação de Governança PEA' acima."
+          exit 1
+
+      - name: "[ERRO_INTERNO_CI] Erro Interno no Validador de Governança PEA"
+        if: steps.validacao_governanca.outputs.codigo_saida != '0' && steps.validacao_governanca.outputs.codigo_saida != '10'
+        run: |
+          echo "🚨 ERRO INTERNO NO VALIDADOR DE GOVERNANÇA PEA (código ${{ steps.validacao_governanca.outputs.codigo_saida }}). Consulte o log da etapa 'Executar Validação de Governança PEA' acima."
+          exit 2
