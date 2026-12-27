@@ -137,7 +137,7 @@ def test_usuario_sem_permissao_de_escrita_e_recusado() -> None:
     assert "@visitante" in fake.comentarios_publicados[0][1]
 
 
-def test_pr_fechado_e_ignorado_sem_comentarios() -> None:
+def test_pr_ja_mergeado_comenta_aviso_e_ignora() -> None:
     fake = ClienteGithubAutoMergeFake()
     fake.registrar_permissao("RenatoUtsch", "admin")
     fake.registrar_detalhes_pr(42, _pr(estado="MERGED"))
@@ -152,6 +152,33 @@ def test_pr_fechado_e_ignorado_sem_comentarios() -> None:
     )
     assert res.status == "ignorado"
     assert fake.revisoes_submetidas == []
+    assert fake.reacoes_registradas == [(102, "confused")]
+    assert len(fake.comentarios_publicados) == 1
+    assert fake.comentarios_publicados[0][0] == 42
+    assert "@RenatoUtsch" in fake.comentarios_publicados[0][1]
+    assert "MERGED" in fake.comentarios_publicados[0][1]
+
+
+def test_pr_fechado_sem_merge_comenta_aviso_e_ignora() -> None:
+    fake = ClienteGithubAutoMergeFake()
+    fake.registrar_permissao("RenatoUtsch", "admin")
+    fake.registrar_detalhes_pr(153, _pr(numero=153, estado="CLOSED"))
+
+    res = processar_comentario_aprovacao(
+        numero_pr=153,
+        corpo_comentario="/aprovar",
+        autor_comentario="RenatoUtsch",
+        id_comentario=1020,
+        app_slug="aresta-climb-bot",
+        cliente=fake,
+    )
+    assert res.status == "ignorado"
+    assert fake.revisoes_submetidas == []
+    assert fake.reacoes_registradas == [(1020, "confused")]
+    assert len(fake.comentarios_publicados) == 1
+    assert fake.comentarios_publicados[0][0] == 153
+    assert "@RenatoUtsch" in fake.comentarios_publicados[0][1]
+    assert "CLOSED" in fake.comentarios_publicados[0][1]
 
 
 def test_pr_em_rascunho_e_recusado_com_aviso() -> None:
