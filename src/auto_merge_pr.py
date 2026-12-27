@@ -719,7 +719,22 @@ def processar_comentario_aprovacao(
         )
 
     pr = cliente.obter_detalhes_pr(numero_pr)
-    if pr.estado.upper() != "OPEN":
+    estado_pr = pr.estado.upper()
+    if estado_pr != "OPEN":
+        _reagir_se_possivel(cliente, id_comentario, "confused")
+        if estado_pr == "MERGED":
+            mensagem_pr = (
+                f"@{autor_comentario}, este Pull Request já foi integrado (`MERGED`). "
+                "Nenhuma ação foi executada."
+            )
+        else:
+            mensagem_pr = (
+                f"@{autor_comentario}, este Pull Request já está fechado (`{estado_pr}`) e não "
+                "pode ser aprovado ou integrado por `/approve` ou `/aprovar`. Reabra o Pull "
+                "Request (ou abra um novo apontando para a branch base correta) antes de tentar "
+                "novamente."
+            )
+        cliente.comentar_pr(numero_pr, mensagem_pr)
         return ResultadoProcessamento("ignorado", f"PR #{numero_pr} está em estado {pr.estado}.")
 
     if pr.rascunho:
