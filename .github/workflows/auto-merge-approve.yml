@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       caminhos_bloqueados:
-        description: "Prefixos de caminhos (um por linha) que proíbem /approve ou /aprovar (ex.: peas/)"
+        description: "Prefixos de caminhos (um por linha) que proíbem /approve ou /aprovar (ex.: pmas/)"
         required: false
         type: string
         default: ""

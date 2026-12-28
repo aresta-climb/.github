@@ -10,7 +10,7 @@ on:
 
 jobs:
   governanca:
-    uses: ./.github/workflows/validar-governanca-pea.yml
+    uses: ./.github/workflows/validar-governanca-pma.yml
 
   testes-python:
     name: Validação Python (Ruff, Mypy e Pytest 100%)

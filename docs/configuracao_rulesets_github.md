@@ -28,7 +28,7 @@ Regras de segurança aplicadas em todos os repositórios:
 
 ---
 
-## 3. Ruleset com Dupla Proteção para `aresta-climb/aresta_api` (PEAs e Contratos)
+## 3. Ruleset com Dupla Proteção para `aresta-climb/aresta_api` (PMAs e Contratos)
 
 - **Ruleset Name**: `Pull Request Merging Rules`
 - **Target**: branch padrão (`main`)
@@ -40,10 +40,10 @@ Regras de segurança aplicadas em todos os repositórios:
   - [x] `Require a pull request before merging`:
     - `required_approving_review_count: 1`
     - `dismiss_stale_reviews_on_push: true`
-    - `require_code_owner_review: true` (combinado com `.github/CODEOWNERS` focado em `/peas/ @RenatoUtsch @eduardoutsch` e `caminhos_bloqueados: "peas/"` no `pr-approve.yml`: garante revisão cruzada humana para PEAs e libera `/approve` / `/aprovar` para `proto/`, `openapi/`, `sql/`, `skills/` e `src/`)
+    - `require_code_owner_review: true` (combinado com `.github/CODEOWNERS` focado em `/pmas/ @RenatoUtsch @eduardoutsch` e `caminhos_bloqueados: "pmas/"` no `pr-approve.yml`: garante revisão cruzada humana para PMAs e libera `/approve` / `/aprovar` para `proto/`, `openapi/`, `sql/`, `skills/` e `src/`)
   - [x] `Require status checks to pass` (`strict_required_status_checks_policy: false`):
     - `DCO`
-    - `Validar PEAs, Contratos, Ruff, Mypy e Pytest`
+    - `Validar PMAs, Contratos, Ruff, Mypy e Pytest`
 
 ---
 
@@ -61,7 +61,7 @@ Regras de segurança aplicadas em todos os repositórios:
     - `dismiss_stale_reviews_on_push: true`
   - [x] `Require status checks to pass` (`strict_required_status_checks_policy: false`):
     - `DCO`
-    - `governanca / Verificar Declaração de Governança PEA`
+    - `governanca / Verificar Declaração de Governança PMA`
     - Check principal de testes do respectivo `pr-code-validator.yml`
 
 ---
