@@ -89,19 +89,19 @@ def test_usuario_tem_permissao_escrita_aceita_apenas_admin_e_write() -> None:
 def test_encontrar_arquivos_bloqueados_detecta_prefixos_e_renames() -> None:
     arquivos = [
         ArquivoAlteradoPr("proto/clima.proto"),
-        ArquivoAlteradoPr("peas/PEA-0019-nova.md"),
-        ArquivoAlteradoPr("docs/antigo.md", caminho_anterior="peas/PEA-0002-movida.md"),
-        ArquivoAlteradoPr("peas_outro/arquivo.md"),
-        ArquivoAlteradoPr("peas"),
+        ArquivoAlteradoPr("pmas/PMA-0019-nova.md"),
+        ArquivoAlteradoPr("docs/antigo.md", caminho_anterior="pmas/PMA-0002-movida.md"),
+        ArquivoAlteradoPr("pmas_outro/arquivo.md"),
+        ArquivoAlteradoPr("pmas"),
     ]
-    encontrados = encontrar_arquivos_bloqueados(arquivos, ["", "  ", "/peas/", "./docs/outro"])
-    assert encontrados == ["peas", "peas/PEA-0002-movida.md", "peas/PEA-0019-nova.md"]
+    encontrados = encontrar_arquivos_bloqueados(arquivos, ["", "  ", "/pmas/", "./docs/outro"])
+    assert encontrados == ["pmas", "pmas/PMA-0002-movida.md", "pmas/PMA-0019-nova.md"]
 
     encontrados_sem_barra = encontrar_arquivos_bloqueados(
-        [ArquivoAlteradoPr("peas/a.md"), ArquivoAlteradoPr("peas_extra/a.md")],
-        ["peas"],
+        [ArquivoAlteradoPr("pmas/a.md"), ArquivoAlteradoPr("pmas_extra/a.md")],
+        ["pmas"],
     )
-    assert encontrados_sem_barra == ["peas/a.md"]
+    assert encontrados_sem_barra == ["pmas/a.md"]
 
 
 def test_comentario_sem_comando_valido_e_ignorado_sem_chamar_api() -> None:
@@ -199,13 +199,13 @@ def test_pr_em_rascunho_e_recusado_com_aviso() -> None:
     assert "Rascunho" in fake.comentarios_publicados[0][1]
 
 
-def test_caminho_bloqueado_recusa_aprovacao_em_peas_do_aresta_api() -> None:
+def test_caminho_bloqueado_recusa_aprovacao_em_pmas_do_aresta_api() -> None:
     fake = ClienteGithubAutoMergeFake()
     fake.registrar_permissao("RenatoUtsch", "admin")
     fake.registrar_detalhes_pr(42, _pr())
     fake.registrar_arquivos_pr(
         42,
-        [ArquivoAlteradoPr("peas/PEA-0020-teste.md")],
+        [ArquivoAlteradoPr("pmas/PMA-0020-teste.md")],
     )
 
     res = processar_comentario_aprovacao(
@@ -215,13 +215,13 @@ def test_caminho_bloqueado_recusa_aprovacao_em_peas_do_aresta_api() -> None:
         id_comentario=104,
         app_slug="aresta-climb-bot",
         cliente=fake,
-        prefixos_bloqueados=["peas/"],
+        prefixos_bloqueados=["pmas/"],
     )
     assert res.status == "recusado_caminho_bloqueado"
     assert fake.revisoes_submetidas == []
     assert fake.auto_merges_ativados == []
     assert fake.reacoes_registradas == [(104, "confused")]
-    assert "peas/PEA-0020-teste.md" in fake.comentarios_publicados[0][1]
+    assert "pmas/PMA-0020-teste.md" in fake.comentarios_publicados[0][1]
 
 
 def test_pr_com_conflito_de_merge_falha_explicitamente() -> None:
@@ -259,7 +259,7 @@ def test_aprovar_com_checks_rodando_submete_revisao_e_ativa_auto_merge() -> None
         id_comentario=106,
         app_slug="aresta-climb-bot",
         cliente=fake,
-        prefixos_bloqueados=["peas/"],
+        prefixos_bloqueados=["pmas/"],
     )
     assert res.status == "auto_merge_ativado"
     assert fake.revisoes_submetidas == [
@@ -692,7 +692,7 @@ def test_revisao_humana_em_pr_do_bot_com_comando_previo_ativa_auto_merge() -> No
         autor_revisao="RenatoUtsch",
         app_slug="aresta-climb-bot",
         cliente=fake,
-        prefixos_bloqueados=["peas/"],
+        prefixos_bloqueados=["pmas/"],
     )
     assert res.status == "auto_merge_ativado"
     assert fake.auto_merges_ativados == [("PR_kwDO_42", "1111222233334444", "squash")]
@@ -774,14 +774,14 @@ def test_revisao_aprovada_ignora_casos_fora_do_fluxo_bot_ou_bloqueados() -> None
 
     # PR do bot com caminho bloqueado
     fake.registrar_comentarios_pr(42, [("RenatoUtsch", "/aprovar")])
-    fake.registrar_arquivos_pr(42, [ArquivoAlteradoPr("peas/PEA-0001.md")])
+    fake.registrar_arquivos_pr(42, [ArquivoAlteradoPr("pmas/PMA-0001.md")])
     assert (
         processar_revisao_aprovada(
             numero_pr=42,
             autor_revisao="RenatoUtsch",
             app_slug="aresta-climb-bot",
             cliente=fake,
-            prefixos_bloqueados=["peas/"],
+            prefixos_bloqueados=["pmas/"],
         ).status
         == "recusado_caminho_bloqueado"
     )
@@ -795,7 +795,7 @@ def test_revisao_aprovada_ignora_casos_fora_do_fluxo_bot_ou_bloqueados() -> None
             autor_revisao="RenatoUtsch",
             app_slug="aresta-climb-bot",
             cliente=fake,
-            prefixos_bloqueados=["peas/"],
+            prefixos_bloqueados=["pmas/"],
         ).status
         == "recusado_conflito"
     )
@@ -854,7 +854,7 @@ def test_cliente_github_real_traduz_respostas_rest_graphql_e_erros() -> None:
         if any("/files?per_page=100" in arg for arg in cmd):
             paginas = [
                 [{"filename": "a.py"}],
-                [{"filename": "b.py", "previous_filename": "peas/antigo.md"}],
+                [{"filename": "b.py", "previous_filename": "pmas/antigo.md"}],
             ]
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(paginas), stderr="")
         if any("/comments?per_page=100" in arg for arg in cmd):
@@ -882,7 +882,7 @@ def test_cliente_github_real_traduz_respostas_rest_graphql_e_erros() -> None:
     arquivos = cliente.listar_arquivos_pr(7)
     assert arquivos == [
         ArquivoAlteradoPr("a.py", None),
-        ArquivoAlteradoPr("b.py", "peas/antigo.md"),
+        ArquivoAlteradoPr("b.py", "pmas/antigo.md"),
     ]
     assert cliente.listar_comentarios_pr(7) == [("RenatoUtsch", "/aprovar")]
 
@@ -1003,7 +1003,7 @@ def test_executar_cli_despacha_comentario_e_revisao(
             "--app-slug",
             "aresta-climb-bot",
             "--caminhos-bloqueados",
-            "peas/\ndocs/restrito/",
+            "pmas/\ndocs/restrito/",
         ],
         cliente=fake,
     )

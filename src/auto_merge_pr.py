@@ -10,7 +10,7 @@ Responsabilidades:
   opcional (`merge`, `squash` ou `rebase`, padrão `merge`).
 - Validar a permissão efetiva do solicitante na API do GitHub (`admin` ou `write`).
 - Bloquear a auto-aprovação quando qualquer arquivo alterado/renomeado tocar um
-  prefixo sensível configurado (como `peas/` em `aresta_api`).
+  prefixo sensível configurado (como `pmas/` em `aresta_api`).
 - Submeter revisão `APPROVED` vinculada ao `head_sha` atual em nome do
   `aresta-climb-bot` e habilitar o Auto-Merge nativo (`expectedHeadOid`) ou
   executar merge imediato (`--match-head-commit`) quando o PR já estiver `CLEAN`.

@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Aresta Climb Contributors
+# SPDX-License-Identifier: MPL-2.0
+
+name: Validar Governança PMA (Reutilizável)
+
+on:
+  workflow_call:
+    inputs:
+      isentar_automaticamente:
+        description: "Isenta automaticamente PRs puramente de dados de croquis (ex.: database/ no aresta_db)"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  governanca-pma:
+    name: Verificar Declaração de Governança PMA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      # Contrato de códigos de saída (PMA-0043 / PMA-0064):
+      # - 0: Declaração de Governança PMA válida ou PR isenta automaticamente.
+      # - 10: Recusa legítima de validação de PR (aciona apenas o step [VALIDACAO_PR], sem P0).
+      # - Qualquer outro código (ex.: 1 por exceção Python/HTTP/rede): erro interno ([ERRO_INTERNO_CI], aciona P0).
+      - name: Executar Validação de Governança PMA
+        id: validacao_governanca
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ISENTAR_AUTO: ${{ inputs.isentar_automaticamente }}
+          GH_TOKEN_PUBLICO: ${{ github.token }}
+        run: |
+          set +e
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          CODIGO_RECUSA_VALIDACAO = 10
+
+          autor = os.environ.get("PR_AUTHOR", "")
+          isentar_auto = os.environ.get("ISENTAR_AUTO", "false").lower() == "true"
+          corpo_bruto = os.environ.get("PR_BODY") or ""
+          token = os.environ.get("GH_TOKEN_PUBLICO", "")
+
+          if autor.endswith("[bot]") or isentar_auto:
+              print(f"OK: Isenção automática aplicada (autor='{autor}', isentar_auto={isentar_auto}).")
+              sys.exit(0)
+
+          corpo = re.sub(r"<!--[\s\S]*?-->", "", corpo_bruto)
+          corpo = re.sub(r"(`{3,}|~{3,})[\s\S]*?\1", "", corpo)
+
+          linhas_nova = re.findall(
+              r"^-[ \t]*\[[xX]\][ \t]*\*\*Funcionalidade nova[^\r\n]*",
+              corpo,
+              flags=re.MULTILINE,
+          )
+          marcou_nova = bool(linhas_nova)
+          marcou_dispensa = bool(
+              re.search(
+                  r"^-[ \t]*\[[xX]\][ \t]*\*\*Dispensa PMA\*\*",
+                  corpo,
+                  flags=re.MULTILINE,
+              )
+          )
+
+          if not marcou_nova and not marcou_dispensa:
+              print(
+                  "::error::Declaração de Governança PMA ausente na descrição do Pull Request. "
+                  "Marque '[x]' em 'Funcionalidade nova / mudança de contrato' (informando PMA-NNNN) "
+                  "ou em 'Dispensa PMA'. Veja https://arestaclimb.com/contribuir."
+              )
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
+
+          if marcou_nova and marcou_dispensa:
+              print(
+                  "::error::Marque apenas UMA opção na seção Governança PMA do Pull Request "
+                  "(ou 'Funcionalidade nova' ou 'Dispensa PMA', nunca ambas)."
+              )
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
+
+          if marcou_dispensa:
+              print("OK: Pull Request declarou explicitamente Dispensa de PMA (bugfix, refatoração, performance ou dados).")
+              sys.exit(0)
+
+          codigos_brutos: list[str] = []
+          for linha in linhas_nova:
+              codigos_brutos.extend(re.findall(r"\bPMA-(\d{4})\b", linha))
+
+          if "0000" in codigos_brutos or not codigos_brutos:
+              print(
+                  "::error::Você marcou 'Funcionalidade nova / mudança de contrato', mas não "
+                  "informou código(s) válido(s) 'PMA-NNNN' nessa linha (ou manteve 'PMA-0000'). "
+                  "Aprove a proposta em https://github.com/aresta-climb/aresta_api/tree/main/pmas antes de abrir o PR."
+              )
+              sys.exit(CODIGO_RECUSA_VALIDACAO)
+
+          codigos_unicos = list(dict.fromkeys(f"PMA-{c}" for c in codigos_brutos))
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "aresta-governanca-pma-validator",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req_lista = urllib.request.Request(
+              "https://api.github.com/repos/aresta-climb/aresta_api/contents/pmas?ref=main",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req_lista, timeout=15) as resp:
+              itens = json.loads(resp.read().decode("utf-8"))
+
+          arquivos_validados: list[str] = []
+          for codigo_pma in codigos_unicos:
+              arquivo_alvo = next(
+                  (
+                      item
+                      for item in itens
+                      if item.get("type") == "file"
+                      and item.get("name", "").startswith(f"{codigo_pma}-")
+                      and item.get("name", "").endswith(".md")
+                  ),
+                  None,
+              )
+              if arquivo_alvo is None or not arquivo_alvo.get("download_url"):
+                  print(
+                      f"::error::Nenhuma proposta '{codigo_pma}-*.md' foi encontrada na branch main "
+                      "de aresta-climb/aresta_api/pmas/. A PMA precisa ser aprovada e integrada antes do código."
+                  )
+                  sys.exit(CODIGO_RECUSA_VALIDACAO)
+
+              req_conteudo = urllib.request.Request(
+                  arquivo_alvo["download_url"],
+                  headers={"User-Agent": "aresta-governanca-pma-validator"},
+              )
+              with urllib.request.urlopen(req_conteudo, timeout=15) as resp_md:
+                  texto_pma = resp_md.read().decode("utf-8")
+
+              texto_sem_comentarios = re.sub(r"<!--[\s\S]*?-->", "", texto_pma)
+              cabecalho = re.split(
+                  r"^##[ \t]+",
+                  texto_sem_comentarios,
+                  maxsplit=1,
+                  flags=re.MULTILINE,
+              )[0]
+              match_status = re.search(
+                  r"^-[ \t]+\*\*Status\*\*:[ \t]*(.*?)[ \t]*$",
+                  cabecalho,
+                  re.MULTILINE,
+              )
+              if match_status is not None:
+                  status_explicito = match_status.group(1).strip()
+                  if status_explicito in {"Rascunho", "Em Revisão", "Rejeitada"}:
+                      print(
+                          f"::error::O documento '{arquivo_alvo['name']}' foi localizado em aresta_api/pmas/, "
+                          f"mas possui '- **Status**: {status_explicito}'."
+                      )
+                      sys.exit(CODIGO_RECUSA_VALIDACAO)
+
+              arquivos_validados.append(arquivo_alvo["name"])
+
+          print(
+              "OK: Governança PMA validada com sucesso "
+              f"({', '.join(arquivos_validados)} integrada(s) na main)."
+          )
+          PY
+          CODIGO_SAIDA=$?
+          set -e
+          echo "codigo_saida=$CODIGO_SAIDA" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: "[VALIDACAO_PR] Validar Declaração no Corpo do Pull Request"
+        if: steps.validacao_governanca.outputs.codigo_saida == '10'
+        run: |
+          echo "Recusa legítima de Governança PMA (código 10). Consulte o log da etapa 'Executar Validação de Governança PMA' acima."
+          exit 1
+
+      - name: "[ERRO_INTERNO_CI] Erro Interno no Validador de Governança PMA"
+        if: steps.validacao_governanca.outputs.codigo_saida != '0' && steps.validacao_governanca.outputs.codigo_saida != '10'
+        run: |
+          echo "🚨 ERRO INTERNO NO VALIDADOR DE GOVERNANÇA PMA (código ${{ steps.validacao_governanca.outputs.codigo_saida }}). Consulte o log da etapa 'Executar Validação de Governança PMA' acima."
+          exit 2

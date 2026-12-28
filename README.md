@@ -3,7 +3,7 @@
 Este repositório armazena o perfil público da organização **[Aresta Climb](https://github.com/aresta-climb)** no GitHub, os workflows reutilizáveis compartilhados entre os repositórios do ecossistema e a documentação canônica de governança.
 
 - 📄 **[`profile/README.md`](./profile/README.md):** Apresentação institucional exibida na página principal da organização [`github.com/aresta-climb`](https://github.com/aresta-climb).
-- 🛡️ **[`.github/workflows/validar-governanca-pea.yml`](./.github/workflows/validar-governanca-pea.yml):** Workflow reutilizável de verificação da declaração de governança PEA em Pull Requests.
+- 🛡️ **[`.github/workflows/validar-governanca-pma.yml`](./.github/workflows/validar-governanca-pma.yml):** Workflow reutilizável de verificação da declaração de governança PMA em Pull Requests.
 - 🚀 **[`.github/workflows/auto-merge-approve.yml`](./.github/workflows/auto-merge-approve.yml):** Workflow reutilizável que habilita GitHub Auto-Merge nativo via `/approve` ou `/aprovar` (suportando `merge`, `squash` e `rebase`), alimentado pelo módulo [`src/auto_merge_pr.py`](./src/auto_merge_pr.py) testado com 100% de cobertura.
 - 📐 **[`docs/configuracao_rulesets_github.md`](./docs/configuracao_rulesets_github.md):** Documentação canônica de rulesets, `CODEOWNERS` e auto-merge da organização.
 - 🌐 **Site Oficial:** [arestaclimb.com](https://arestaclimb.com)

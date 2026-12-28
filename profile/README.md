@@ -73,7 +73,7 @@ Agradecemos especialmente ao **[Sentry](https://sentry.io/?utm_source=github&utm
 
 Escaladores, conquistadores, mantenedores de picos e desenvolvedores são muito bem-vindos! Confira nosso portal unificado com o passo a passo completo em **[arestaclimb.com/contribuir](https://arestaclimb.com/contribuir)**:
 - 🗺️ **Mapear setores ou corrigir vias:** Baixe o **[Aresta Editor](https://arestaclimb.com/editor)** ou veja o **[Guia de Contribuição do `aresta_db`](https://github.com/aresta-climb/aresta_db/blob/main/CONTRIBUINDO.md)** e o **[Guia para Autores](https://github.com/aresta-climb/aresta_db/blob/main/AUTORES.md)**.
-- 💡 **Sugerir ideias ou propor novas funcionalidades (PEAs):** Participe em **[GitHub Discussions](https://github.com/orgs/aresta-climb/discussions)** ou envie uma **Proposta de Evolução do Aresta (PEA)** em **[`aresta_api/peas`](https://github.com/aresta-climb/aresta_api/tree/main/peas)**.
+- 💡 **Sugerir ideias ou propor novas funcionalidades (PMAs):** Participe em **[GitHub Discussions](https://github.com/orgs/aresta-climb/discussions)** ou envie uma **Proposta de Melhoria do Aresta (PMA)** em **[`aresta_api/pmas`](https://github.com/aresta-climb/aresta_api/tree/main/pmas)**.
 - 💻 **Contribuir com código e correções:** Veja o fluxo de Pull Requests em **[arestaclimb.com/contribuir](https://arestaclimb.com/contribuir)** e nossos **[Princípios de Engenharia (`AGENTS.md`)](https://github.com/aresta-climb/aresta_app/blob/main/AGENTS.md)**.
 
 ---
